@@ -1,0 +1,55 @@
+"""The one interface of an engine: the contract knows neither Whisper nor GigaAM (AGENTS.md).
+
+An engine answers a transcript with segments and timestamps; the engine and the model are reported
+as data. Nothing here stores, returns or logs the audio.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+from typing import ClassVar
+
+
+@dataclass(frozen=True, slots=True)
+class Segment:
+    """A piece of the recording with its place in it, in seconds."""
+
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Transcript:
+    """The engine-neutral answer of POST /asr (FTR.NAB.MEM-0003 tech §2)."""
+
+    text: str
+    segments: tuple[Segment, ...]
+    language: str
+    engine: str
+    model: str
+
+
+class EngineNotInstalled(RuntimeError):
+    """The engine extra is missing from the image. The message names the extra and nothing else."""
+
+
+class Engine(ABC):
+    """One loaded model. `languages` are the codes the engine serves; `auto` is always allowed."""
+
+    name: ClassVar[str]
+    languages: ClassVar[frozenset[str]]
+    default_language: ClassVar[str]
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+
+    @abstractmethod
+    def transcribe(self, audio: Path, *, language: str | None, vad_filter: bool) -> Transcript:
+        """Recognise `audio` (a 16 kHz mono WAV). `language` is None for `auto`."""
+
+    def close(self) -> None:
+        """Release the model; the default is nothing to release."""
+        return None
