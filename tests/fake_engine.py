@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +55,8 @@ class FakeEngine(Engine):
         self.text = "проверка распознавания речи"
         self.detected_language = "ru"
         self.failure: Exception | None = None
+        # A test holds a recognition in the model to see the state it has meanwhile.
+        self.gate: threading.Event | None = None
         self.stream = FakeStream()
         self.streams: list[tuple[str | None, int, int]] = []
 
@@ -65,6 +68,8 @@ class FakeEngine(Engine):
         self.calls.append(
             Call(language=language, vad_filter=vad_filter, bytes=audio.stat().st_size)
         )
+        if self.gate is not None:
+            self.gate.wait(10)
         if self.failure is not None:
             raise self.failure
         resolved = language or self.detected_language

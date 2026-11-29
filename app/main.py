@@ -1,10 +1,11 @@
 """The FastAPI application of nabu-asr (FTR.NAB.MEM-0003 tech §2, nabu-asr.openapi.yaml).
 
-POST /asr is the one contract of both lanes; GET /healthz and GET /models tell the deployment and
-nabu-core what the process serves, and WS /asr/stream is the dictation of the live lane
-(FTR.NAB.CHAT-0007 R1). The service keeps nothing: the recording lives in a temporary directory of
-one request, the state of a dictation dies with its session, and neither the audio nor the text
-reaches the log.
+POST /asr is the one contract of both lanes; POST /jobs, GET /jobs/{id} and DELETE /jobs/{id} are
+the recognition of a meeting — submitted, polled, cancellable. GET /healthz and GET /models tell the
+deployment and nabu-core what the process serves, and WS /asr/stream is the dictation of the live
+lane (FTR.NAB.CHAT-0007 R1). The service keeps nothing of its own: the recording of a request lives
+in a temporary directory, the state of a dictation dies with its session, and the job of a meeting
+lives in S3. Neither the audio nor the text reaches the log.
 """
 
 from __future__ import annotations
@@ -13,12 +14,13 @@ import asyncio
 import logging
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Query, Request, Response, UploadFile, WebSocket
+from fastapi import FastAPI, File, Header, Query, Request, Response, UploadFile, WebSocket
 from fastapi.responses import JSONResponse
+from minio.error import S3Error
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.concurrency import run_in_threadpool
 
@@ -29,16 +31,19 @@ from engines.base import Engine, Transcript
 
 from . import metrics
 from .errors import AsrError
+from .jobs import Decoder, JobRunner, JobStore
 from .schemas import (
     EngineModelsOut,
     ErrorOut,
     HealthOut,
+    JobOut,
     ModelsOut,
     SegmentOut,
     StreamHealthOut,
     TranscriptOut,
 )
 from .slot import EngineSlot
+from .store_s3 import S3Store
 from .stream import handle as handle_stream
 
 logging.basicConfig(
@@ -46,9 +51,6 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 log = logging.getLogger("nabu_asr")
-
-# The decoder of one upload: ffmpeg in the image, a copy in the contract tests.
-Decoder = Callable[[Path, Path], None]
 
 # The upload is streamed to disk in these pieces: a meeting of 500 MB never sits in memory whole.
 _CHUNK = 1024 * 1024
@@ -59,8 +61,9 @@ def create_app(
     settings: Settings | None = None,
     decoder: Decoder | None = None,
     stream_engine: Engine | None = None,
+    store: JobStore | None = None,
 ) -> FastAPI:
-    """The app; the engines and `decoder` are the seams of the tests: fakes, a copy decoder."""
+    """The app; the engines, `decoder` and `store` are the seams of the tests: fakes, a copy."""
     settings = settings or Settings.from_env()
     slot = EngineSlot(settings, engine)
     # Dictation runs an engine of its own: Whisper has no streaming mode, so a lane may serve both
@@ -73,14 +76,23 @@ def create_app(
     # One model of one process takes one recording at a time: the lanes get their capacity from
     # replicas (FTR.NAB.MEM-0003 arch §4), not from parallel calls into one model.
     inference = asyncio.Lock()
+    # The jobs of a meeting live in S3 (tech §2): no address of the store — the lane serves none and
+    # /jobs answers 503, which is the live lane of a stand without object storage.
+    runner = None
+    if settings.jobs() or store is not None:
+        runner = JobRunner(settings, slot, store or S3Store(settings), decode, inference)
 
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         slot.start()
         if stream_slot is not None:
             stream_slot.start()
+        if runner is not None:
+            await runner.start()
         try:
             yield
         finally:
+            if runner is not None:
+                await runner.stop()
             await slot.stop()
             if stream_slot is not None:
                 await stream_slot.stop()
@@ -94,12 +106,24 @@ def create_app(
     app.state.settings = settings
     app.state.slot = slot
     app.state.stream_slot = stream_slot
+    app.state.jobs = runner
 
     @app.exception_handler(AsrError)
     async def _asr_error(_: Request, exc: AsrError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status,
             content=ErrorOut(code=exc.code, message=exc.message).model_dump(),
+        )
+
+    @app.exception_handler(S3Error)
+    async def _store_error(_: Request, exc: S3Error) -> JSONResponse:
+        """The store is not answering: the client retries, the recognition has not started."""
+        log.warning("store: %s: %s", exc.code, str(exc)[:200])
+        return JSONResponse(
+            status_code=503,
+            content=ErrorOut(
+                code="storage_unavailable", message="the store of the jobs is not answering"
+            ).model_dump(),
         )
 
     @app.get(
@@ -261,7 +285,99 @@ def create_app(
             language=transcript.language,
             engine=transcript.engine,
             model=transcript.model,
+            duration=transcript.segments[-1].end if transcript.segments else 0.0,
         )
+
+    @app.post(
+        "/jobs",
+        response_model=JobOut,
+        status_code=202,
+        responses={
+            422: {"model": ErrorOut, "description": "The engine does not serve the language"},
+            429: {"model": ErrorOut, "description": "The queue of the lane is full"},
+            503: {"model": ErrorOut, "description": "The lane serves no jobs or has no store"},
+        },
+    )
+    async def submit_job(
+        audio_file: Annotated[
+            UploadFile, File(description="The recording, any format ffmpeg reads")
+        ],
+        language: Annotated[
+            str,
+            Query(
+                description=(
+                    "A language of the interface: auto, ru, en, de, es, fr, it, zh. "
+                    "A language the engine does not serve is 422 language_unsupported."
+                )
+            ),
+        ] = AUTO_LANGUAGE,
+        idempotency_key: Annotated[
+            str,
+            Header(
+                alias="Idempotency-Key",
+                description=(
+                    "The key of the submission: the same key answers the same job instead of "
+                    "recognising the audio twice."
+                ),
+            ),
+        ] = "",
+    ) -> JobOut:
+        """Take a recording for the background: 202 once the audio is in the store (tech §2)."""
+        if runner is None:
+            await audio_file.close()
+            raise AsrError(
+                503,
+                "jobs_unavailable",
+                "the lane keeps no jobs: the store of the stand is not configured",
+            )
+        requested = language.strip().lower()
+        if requested != AUTO_LANGUAGE and requested not in slot.languages:
+            await audio_file.close()
+            raise AsrError(
+                422,
+                "language_unsupported",
+                f"the {slot.name} engine does not serve the language {requested!r}",
+            )
+        directory = Path(tempfile.mkdtemp(dir=settings.jobs_path, prefix="upload-"))
+        source = directory / "upload"
+        try:
+            size = await _save_upload(audio_file, source)
+            if size == 0:
+                raise AsrError(422, "audio_invalid", "the recording is empty")
+            job = await runner.submit(requested, idempotency_key, source, size)
+        finally:
+            source.unlink(missing_ok=True)
+            directory.rmdir()
+        return JobOut.model_validate(job.to_json())
+
+    @app.get(
+        "/jobs/{job_id}",
+        response_model=JobOut,
+        responses={
+            404: {"model": ErrorOut, "description": "No such job: submit the recording again"}
+        },
+    )
+    async def job_state(job_id: str) -> JobOut:
+        """The state of a recording: queued, running, then done with the text or failed."""
+        if runner is None:
+            raise AsrError(503, "jobs_unavailable", "the lane keeps no jobs")
+        job = await runner.get(job_id)
+        if job is None:
+            raise AsrError(404, "job_unknown", f"no job {job_id!r}")
+        return JobOut.model_validate(job.to_json())
+
+    @app.delete(
+        "/jobs/{job_id}",
+        status_code=204,
+        responses={404: {"model": ErrorOut, "description": "No such job"}},
+    )
+    async def cancel_job(job_id: str) -> Response:
+        """Drop a job: queued never starts, running loses its result (R3: cancel is free)."""
+        if runner is None:
+            raise AsrError(503, "jobs_unavailable", "the lane keeps no jobs")
+        if not await runner.cancel(job_id):
+            raise AsrError(404, "job_unknown", f"no job {job_id!r}")
+        return Response(status_code=204)
 
     return app
 

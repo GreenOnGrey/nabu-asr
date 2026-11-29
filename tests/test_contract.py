@@ -12,12 +12,15 @@ from tests.fake_engine import FakeEngine, copy_decoder
 
 
 def test_transcript_shape(client: TestClient, voice: tuple[str, bytes, str]) -> None:
-    """200 is `{text, segments, language, engine, model}`, a segment is `{start, end, text}`."""
+    """200 is `{text, segments, language, engine, model, duration}`; a segment is `{start,
+    end, text}`."""
     response = client.post("/asr", files={"audio_file": voice})
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"text", "segments", "language", "engine", "model"}
+    assert set(body) == {"text", "segments", "language", "engine", "model", "duration"}
+    # FTR.NAB.MEM-0003 tech §2: the length of the recording, the end of its last segment.
+    assert body["duration"] == body["segments"][-1]["end"]
     assert body["text"] == "проверка распознавания речи"
     assert body["engine"] == "fake"
     assert body["model"] == "fake-1"

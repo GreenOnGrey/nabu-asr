@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -17,6 +19,27 @@ class TranscriptOut(BaseModel):
     language: str
     engine: str
     model: str
+    # The length of the recording: the end of its last segment (FTR.NAB.MEM-0003 tech §2).
+    duration: float = 0.0
+
+
+class ErrorOut(BaseModel):
+    code: str
+    message: str
+
+
+class JobOut(BaseModel):
+    """A recognition of the batch lane (tech §2): submitted, then polled, then done or failed."""
+
+    id: str
+    state: Literal["queued", "running", "done", "failed", "cancelled"]
+    language: str
+    submitted_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    # The transcript, once the job is done; the reason, once it failed.
+    result: TranscriptOut | None = None
+    error: ErrorOut | None = None
 
 
 class StreamHealthOut(BaseModel):
@@ -43,8 +66,3 @@ class EngineModelsOut(BaseModel):
 
 class ModelsOut(BaseModel):
     engines: list[EngineModelsOut]
-
-
-class ErrorOut(BaseModel):
-    code: str
-    message: str
