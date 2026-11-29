@@ -54,6 +54,16 @@ body=${result%$'\n'*}
 [[ $code == 500 ]] || fail "POST /asr without a model answered $code, expected 500"
 grep -q '"engine_unavailable"' <<<"$body" || fail "POST /asr without a model: $body"
 
+# POST /jobs without an address of the store — the lane serves no jobs and says so (tech §2).
+head -c 1024 /dev/zero >"/tmp/nabu-asr-smoke-$$.bin"
+code=$(curl -sS -o /dev/null -w '%{http_code}' -F "audio_file=@/tmp/nabu-asr-smoke-$$.bin" "$base/jobs") || fail "POST /jobs does not answer"
+rm -f "/tmp/nabu-asr-smoke-$$.bin"
+[[ $code == 503 ]] || fail "POST /jobs without a store answered $code, expected 503"
+
+# GET /jobs/{id} of a lane without a store is the same, and never a traceback.
+code=$(curl -sS -o /dev/null -w '%{http_code}' "$base/jobs/6f1c") || fail "GET /jobs/{id} does not answer"
+[[ $code == 503 ]] || fail "GET /jobs/{id} without a store answered $code, expected 503"
+
 # The image is not root and carries ffmpeg; the weights are not in it.
 [[ $(docker exec "$name" id -u) == 10001 ]] || fail "the service does not run as uid 10001"
 docker exec "$name" ffmpeg -version >/dev/null || fail "ffmpeg is not in the image"

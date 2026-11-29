@@ -33,27 +33,36 @@ One image `ghcr.io/greenongrey/nabu-asr` serves both lanes of the stand:
 
 The engine is chosen by environment: `whisper` (faster-whisper, CTranslate2) or `gigaam`
 (GigaAM v4 RNN-T/CTC). The HTTP contract is one for both engines: `POST /asr`, `GET /healthz`,
-`GET /models`; `POST /asr` answers `{ text, segments: [{ start, end, text }], language, engine, model }`.
+`GET /models`; `POST /asr` answers
+`{ text, segments: [{ start, end, text }], language, engine, model, duration }`. A recording of a
+meeting is a job: `POST /jobs` (multipart, `Idempotency-Key`) answers `202` with `{ id, state, … }`,
+`GET /jobs/{id}` carries `queued | running | done | failed | cancelled` with the transcript or the
+reason, and `DELETE /jobs/{id}` drops it (FTR.NAB.MEM-0003 tech §2).
 Live dictation of the site is `WS /asr/stream` (FTR.NAB.CHAT-0007): it runs an engine of its own
 (`ASR_STREAM_ENGINE`), because the lane engine may not stream; `gigaam` streams natively and `whisper`
 dictates by windows. Voice messages of messengers and meetings stay on `POST /asr`. There is no diarization and no speaker labels in v1: the user fills the person of a
 commitment.
 
 Priority is not implemented here: the queue, the lanes and the PriorityClasses live in `nabu-core`
-and `installer`. The service stays stateless.
+and `installer`. The service keeps nothing of its own: the state of a job of a meeting lives in the
+bucket of the stand (S3), never in the pod, and the batch lane stays one replica — two pods would take
+the same job.
 
 ## Stack and layout
 
 Python 3.12, FastAPI/uvicorn, ffmpeg, faster-whisper (CTranslate2), gigaam (PyTorch/ONNX), pytest, ruff, Docker.
 
 ```text
-app/                 FastAPI: /asr, /asr/stream, /healthz, /models; main.py — routes,
-                     stream.py — dictation over a WebSocket, slot.py — the engines of the process
+app/                 FastAPI: /asr, /asr/stream, /jobs, /healthz, /models; main.py — routes,
+                     stream.py — dictation over a WebSocket, slot.py — the engines of the process,
+                     jobs.py — the jobs of a meeting and their queue, store_s3.py — the jobs in S3
 engines/             base.py — the one interface; whisper.py, gigaam.py; heavy imports stay inside them
 audio.py             ffmpeg decoding of an upload to one 16 kHz mono WAV; the flag of VAD goes to the engine
 config.py            ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR_MODEL_PATH,
                      ASR_STREAM_ENGINE, ASR_STREAM_MODEL, ASR_STREAM_CONTEXT_MS,
-                     ASR_STREAM_STEP_MS, ASR_STREAM_SESSIONS, ASR_STREAM_MAX_SECONDS
+                     ASR_STREAM_STEP_MS, ASR_STREAM_SESSIONS, ASR_STREAM_MAX_SECONDS,
+                     ASR_JOBS_PREFIX, ASR_JOBS_PATH, ASR_JOBS_MAX, ASR_JOBS_MAX_BYTES,
+                     ASR_JOBS_TTL, S3_ENDPOINT, S3_USE_SSL, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY
 tests/               contract tests with a fake engine; a marked slow test for a real model
 Dockerfile           no model weights baked in; weights go to the cache PVC
 pyproject.toml
@@ -102,8 +111,11 @@ pinned version. Name any job you could not run in your report, with the reason.
 
 ## Rules
 
-- **The service is stateless.** No audio or recognised text is stored or logged; the recording is
-  processed in memory or a temporary file and deleted; errors never carry the text or the audio.
+- **The service keeps nothing of its own.** No audio or recognised text is logged; the recording of a
+  request is processed in memory or a temporary file and deleted; errors never carry the text or the
+  audio. The one exception is a job of the batch lane: its audio and its transcript wait in the bucket
+  of the stand for `ASR_JOBS_TTL` so a client that comes late finds them, and the audio is deleted the
+  moment the job ends.
 - **The API is engine-neutral.** No Whisper- or GigaAM-specific field leaks into the contract; the
   engine and model are reported as data.
 - **Languages.** Whisper supports the interface languages of Nabu; GigaAM v4 supports ru and en only.

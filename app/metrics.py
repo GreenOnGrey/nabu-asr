@@ -53,6 +53,16 @@ STREAM_SESSIONS = Gauge(
     "Dictations open right now on the lane.",
     ["lane"],
 )
+JOBS = Gauge(
+    "nabu_speech_jobs",
+    "Jobs of the lane by state: queued and running are the work of the process.",
+    ["lane", "state"],
+)
+JOBS_TOTAL = Counter(
+    "nabu_speech_jobs_done_total",
+    "Jobs of the lane that reached their end, by result: a meeting each.",
+    ["lane", "result"],
+)
 INFO = Gauge(
     "nabu_speech_info",
     "1 with the engine and the model of the lane: the library a dashboard shows.",
