@@ -35,8 +35,8 @@ The engine is chosen by environment: `whisper` (faster-whisper, CTranslate2) or 
 (GigaAM v4 RNN-T/CTC). The HTTP contract is one for both engines: `POST /asr`, `GET /healthz`,
 `GET /models`; `POST /asr` answers `{ text, segments: [{ start, end, text }], language, engine, model }`.
 Live dictation of the site is `WS /asr/stream` (FTR.NAB.CHAT-0007): it runs an engine of its own
-(`ASR_STREAM_ENGINE`), because Whisper cannot stream; voice messages of messengers and meetings stay
-on `POST /asr`. There is no diarization and no speaker labels in v1: the user fills the person of a
+(`ASR_STREAM_ENGINE`), because the lane engine may not stream; `gigaam` streams natively and `whisper`
+dictates by windows. Voice messages of messengers and meetings stay on `POST /asr`. There is no diarization and no speaker labels in v1: the user fills the person of a
 commitment.
 
 Priority is not implemented here: the queue, the lanes and the PriorityClasses live in `nabu-core`
@@ -53,7 +53,7 @@ engines/             base.py — the one interface; whisper.py, gigaam.py; heavy
 audio.py             ffmpeg decoding of an upload to one 16 kHz mono WAV; the flag of VAD goes to the engine
 config.py            ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR_MODEL_PATH,
                      ASR_STREAM_ENGINE, ASR_STREAM_MODEL, ASR_STREAM_CONTEXT_MS,
-                     ASR_STREAM_SESSIONS, ASR_STREAM_MAX_SECONDS
+                     ASR_STREAM_STEP_MS, ASR_STREAM_SESSIONS, ASR_STREAM_MAX_SECONDS
 tests/               contract tests with a fake engine; a marked slow test for a real model
 Dockerfile           no model weights baked in; weights go to the cache PVC
 pyproject.toml
