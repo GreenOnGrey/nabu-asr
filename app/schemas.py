@@ -19,10 +19,19 @@ class TranscriptOut(BaseModel):
     model: str
 
 
+class StreamHealthOut(BaseModel):
+    """The engine of live dictation; absent when the deployment serves none (CHAT-0007 R8)."""
+
+    ok: bool
+    engine: str
+    model: str
+
+
 class HealthOut(BaseModel):
     ok: bool
     engine: str
     model: str
+    stream: StreamHealthOut | None = None
 
 
 class EngineModelsOut(BaseModel):

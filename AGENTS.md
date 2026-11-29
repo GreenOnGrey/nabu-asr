@@ -34,7 +34,10 @@ One image `ghcr.io/greenongrey/nabu-asr` serves both lanes of the stand:
 The engine is chosen by environment: `whisper` (faster-whisper, CTranslate2) or `gigaam`
 (GigaAM v4 RNN-T/CTC). The HTTP contract is one for both engines: `POST /asr`, `GET /healthz`,
 `GET /models`; `POST /asr` answers `{ text, segments: [{ start, end, text }], language, engine, model }`.
-There is no diarization and no speaker labels in v1: the user fills the person of a commitment.
+Live dictation of the site is `WS /asr/stream` (FTR.NAB.CHAT-0007): it runs an engine of its own
+(`ASR_STREAM_ENGINE`), because Whisper cannot stream; voice messages of messengers and meetings stay
+on `POST /asr`. There is no diarization and no speaker labels in v1: the user fills the person of a
+commitment.
 
 Priority is not implemented here: the queue, the lanes and the PriorityClasses live in `nabu-core`
 and `installer`. The service stays stateless.
@@ -44,10 +47,13 @@ and `installer`. The service stays stateless.
 Python 3.12, FastAPI/uvicorn, ffmpeg, faster-whisper (CTranslate2), gigaam (PyTorch/ONNX), pytest, ruff, Docker.
 
 ```text
-app/                 FastAPI: /asr, /healthz, /models; main.py — routes, slot.py — the engine of the process
+app/                 FastAPI: /asr, /asr/stream, /healthz, /models; main.py — routes,
+                     stream.py — dictation over a WebSocket, slot.py — the engines of the process
 engines/             base.py — the one interface; whisper.py, gigaam.py; heavy imports stay inside them
 audio.py             ffmpeg decoding of an upload to one 16 kHz mono WAV; the flag of VAD goes to the engine
-config.py            ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR_MODEL_PATH
+config.py            ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR_MODEL_PATH,
+                     ASR_STREAM_ENGINE, ASR_STREAM_MODEL, ASR_STREAM_CONTEXT_MS,
+                     ASR_STREAM_SESSIONS, ASR_STREAM_MAX_SECONDS
 tests/               contract tests with a fake engine; a marked slow test for a real model
 Dockerfile           no model weights baked in; weights go to the cache PVC
 pyproject.toml

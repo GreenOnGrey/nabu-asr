@@ -14,7 +14,7 @@ from typing import Any
 from config import Settings
 
 from . import LANGUAGES, Segment, Transcript
-from .base import Engine, EngineNotInstalled
+from .base import Engine, EngineNotInstalled, StreamNotSupported, StreamSession
 
 log = logging.getLogger("nabu_asr")
 
@@ -71,6 +71,51 @@ class GigaamEngine(Engine):
             engine=self.name,
             model=self.model,
         )
+
+    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
+        # The dual-head v4 models stream with a saved context; an older single-head checkpoint has
+        # none, and the attempt names the reason instead of inventing one.
+        resolved = language or self.default_language
+        return _GigaamStream(self._model, resolved, context_ms, self.model)
+
+
+class _GigaamStream(StreamSession):
+    """A dictation of the GigaAM model: a packet in, the text of the utterance so far out."""
+
+    def __init__(self, model: Any, language: str, context_ms: int, name: str) -> None:
+        import gigaam
+        import torch
+
+        self._torch = torch
+        try:
+            self._stream = gigaam.GigaAMStreaming(model, context_ms, language=language)
+        except ValueError as exc:
+            # The frontend of the checkpoint cannot stream (a 2-D subsampling or a centred window).
+            raise StreamNotSupported(f"the gigaam model {name} does not stream: {exc}") from exc
+        self._sample_rate = self._stream.sample_rate
+
+    @property
+    def seconds(self) -> float:
+        return self._stream._samples / self._sample_rate
+
+    def feed(self, pcm: bytes) -> str:
+        wave = self._torch.frombuffer(bytearray(pcm), dtype=self._torch.int16)
+        return _head_text(self._stream.transcribe_partial(wave.to(self._torch.float32) / 32768.0))
+
+    def finish(self) -> str:
+        empty = self._torch.empty(0, dtype=self._torch.float32)
+        return _head_text(self._stream.transcribe_partial(empty, final=True))
+
+
+def _head_text(result: Any) -> str:
+    """The text of one packet: the end-to-end head of a dual model, the head of a single one."""
+    head = result
+    if isinstance(result, dict):
+        head = result.get("e2e") or next(iter(result.values()), None)
+        if head is None:
+            return ""
+    text = getattr(head, "text", "")
+    return text.strip() if isinstance(text, str) else ""
 
 
 def _text_of(head: Any, pieces: tuple[Segment, ...]) -> str:

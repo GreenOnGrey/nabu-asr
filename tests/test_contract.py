@@ -135,7 +135,7 @@ def test_healthz_names_the_loaded_engine(client: TestClient) -> None:
     response = client.get("/healthz")
 
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "engine": "fake", "model": "fake-1"}
+    assert response.json() == {"ok": True, "engine": "fake", "model": "fake-1", "stream": None}
 
 
 def test_healthz_without_weights_is_503(monkeypatch) -> None:
@@ -148,7 +148,12 @@ def test_healthz_without_weights_is_503(monkeypatch) -> None:
     monkeypatch.setattr(slot_module, "build_engine", fail)
     with TestClient(create_app()) as client:
         assert client.get("/healthz").status_code == 503
-        assert client.get("/healthz").json() == {"ok": False, "engine": "whisper", "model": "small"}
+        assert client.get("/healthz").json() == {
+            "ok": False,
+            "engine": "whisper",
+            "model": "small",
+            "stream": None,
+        }
         response = client.post("/asr", files={"audio_file": ("voice.wav", b"RIFF", "audio/wav")})
 
     assert response.status_code == 500

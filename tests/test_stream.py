@@ -1,0 +1,111 @@
+"""Live dictation over a WebSocket (FTR.NAB.CHAT-0007 R1): no weights, a fake engine.
+
+FTR.NAB.CHAT-0007 qa: STR-01, STR-02, STR-03, STR-04.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import create_app
+from config import Settings
+from tests.fake_engine import FakeEngine, copy_decoder
+
+FRAME = b"\x00\x01" * 1600  # 0.1 s of 16 kHz mono s16le
+
+
+@pytest.fixture
+def streamed() -> Iterator[tuple[TestClient, FakeEngine, FakeEngine]]:
+    """The lane engine, the dictation engine and the app that serves both."""
+    lane, dictation = FakeEngine("fake-1"), FakeEngine("fake-stream")
+    settings = Settings.from_env({"ASR_ENGINE": "whisper", "ASR_STREAM_ENGINE": "gigaam"})
+    with TestClient(
+        create_app(
+            engine=lane,
+            settings=settings,
+            decoder=copy_decoder,
+            stream_engine=dictation,
+        )
+    ) as client:
+        yield client, lane, dictation
+
+
+# STR-01
+def test_dictation_answers_the_text_so_far(
+    streamed: tuple[TestClient, FakeEngine, FakeEngine],
+) -> None:
+    """Every frame with enough samples answers the utterance so far; the last one is final."""
+    client, _, dictation = streamed
+
+    with client.websocket_connect("/asr/stream?language=ru") as ws:
+        ws.send_bytes(FRAME)
+        first = ws.receive_json()
+        assert first == {"text": "проверка", "final": False}
+        ws.send_bytes(FRAME)
+        second = ws.receive_json()
+        assert second == {"text": "проверка диктовки", "final": False}
+        ws.send_text('{"stop": true}')
+        final = ws.receive_json()
+
+    assert final == {"text": "проверка диктовки", "final": True}
+    assert dictation.streams == [("ru", 640)]
+    assert dictation.stream.finished
+    assert dictation.stream.closed
+    assert dictation.stream.samples == 3200
+
+
+# STR-01: the language of the session is the model's own when the client asks for none
+def test_dictation_uses_the_language_of_the_engine_by_default(
+    streamed: tuple[TestClient, FakeEngine, FakeEngine],
+) -> None:
+    """`auto` asks the model for its own language, which the session answers on its own."""
+    client, _, dictation = streamed
+
+    with client.websocket_connect("/asr/stream") as ws:
+        ws.send_bytes(FRAME)
+        ws.receive_json()
+        ws.send_text('{"stop": true}')
+        ws.receive_json()
+
+    assert dictation.streams == [(None, 640)]
+
+
+# STR-02
+def test_dictation_refuses_a_language_the_engine_does_not_serve(
+    streamed: tuple[TestClient, FakeEngine, FakeEngine],
+) -> None:
+    """422 of the HTTP contract becomes a close with the same code in the stream."""
+    client, _, dictation = streamed
+
+    with client.websocket_connect("/asr/stream?language=de") as ws:
+        message = ws.receive_json()
+
+    assert message["error"]["code"] == "language_unsupported"
+    assert dictation.streams == []
+
+
+# STR-03
+def test_dictation_needs_a_dictation_engine(
+    client: TestClient,
+) -> None:
+    """A lane without ASR_STREAM_ENGINE answers the refusal, not a broken session."""
+    with client.websocket_connect("/asr/stream?language=ru") as ws:
+        message = ws.receive_json()
+
+    assert message["error"]["code"] == "stream_unavailable"
+
+
+# STR-04
+def test_healthz_names_the_dictation_engine(
+    streamed: tuple[TestClient, FakeEngine, FakeEngine],
+) -> None:
+    """The lane is ready on its own engine; the dictation engine is reported beside it."""
+    client, _, _ = streamed
+
+    body = client.get("/healthz").json()
+
+    assert body["ok"] is True
+    assert body["stream"] == {"ok": True, "engine": "fake", "model": "fake-stream"}

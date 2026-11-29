@@ -3,7 +3,8 @@
 The service answers /metrics for the scrape job of the stand. The labels separate the two lanes:
 live is the voice of the site and messengers, batch is the recordings of meetings. Engine and model
 name the library that runs, so a dashboard shows whether a lane runs Whisper or GigaAM and which
-checkpoint.
+checkpoint. A dictation is one request of a lane and one observation of its audio: the sessions open
+right now are a gauge of their own.
 """
 
 from __future__ import annotations
@@ -46,6 +47,11 @@ AUDIO_SECONDS = Histogram(
     "Length of the recognised recording by lane.",
     ["lane"],
     buckets=_SECONDS,
+)
+STREAM_SESSIONS = Gauge(
+    "nabu_speech_stream_sessions",
+    "Dictations open right now on the lane.",
+    ["lane"],
 )
 INFO = Gauge(
     "nabu_speech_info",

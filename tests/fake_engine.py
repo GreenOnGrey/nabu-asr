@@ -6,7 +6,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from engines.base import Engine, Segment, Transcript
+from engines.base import Engine, Segment, StreamSession, Transcript
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +14,31 @@ class Call:
     language: str | None
     vad_filter: bool
     bytes: int
+
+
+class FakeStream(StreamSession):
+    """One dictation of the fake engine: a word per enough samples, the whole text at the end."""
+
+    def __init__(self) -> None:
+        self.frames = 0
+        self.samples = 0
+        self.finished = False
+        self.closed = False
+
+    def feed(self, pcm: bytes) -> str:
+        self.frames += 1
+        self.samples += len(pcm) // 2
+        if self.samples < 1600:
+            return ""
+        words = ["проверка", "диктовки"]
+        return " ".join(words[: min(self.frames, len(words))])
+
+    def finish(self) -> str:
+        self.finished = True
+        return "проверка диктовки"
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class FakeEngine(Engine):
@@ -29,6 +54,12 @@ class FakeEngine(Engine):
         self.text = "проверка распознавания речи"
         self.detected_language = "ru"
         self.failure: Exception | None = None
+        self.stream = FakeStream()
+        self.streams: list[tuple[str | None, int]] = []
+
+    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
+        self.streams.append((language, context_ms))
+        return self.stream
 
     def transcribe(self, audio: Path, *, language: str | None, vad_filter: bool) -> Transcript:
         self.calls.append(

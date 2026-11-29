@@ -1,8 +1,10 @@
 """The FastAPI application of nabu-asr (FTR.NAB.MEM-0003 tech §2, nabu-asr.openapi.yaml).
 
 POST /asr is the one contract of both lanes; GET /healthz and GET /models tell the deployment and
-nabu-core what the process serves. The service keeps nothing: the recording lives in a temporary
-directory of one request, and neither the audio nor the text reaches the log.
+nabu-core what the process serves, and WS /asr/stream is the dictation of the live lane
+(FTR.NAB.CHAT-0007 R1). The service keeps nothing: the recording lives in a temporary directory of
+one request, the state of a dictation dies with its session, and neither the audio nor the text
+reaches the log.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Query, Request, Response, UploadFile
+from fastapi import FastAPI, File, Query, Request, Response, UploadFile, WebSocket
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.concurrency import run_in_threadpool
@@ -27,8 +29,17 @@ from engines.base import Engine, Transcript
 
 from . import metrics
 from .errors import AsrError
-from .schemas import EngineModelsOut, ErrorOut, HealthOut, ModelsOut, SegmentOut, TranscriptOut
+from .schemas import (
+    EngineModelsOut,
+    ErrorOut,
+    HealthOut,
+    ModelsOut,
+    SegmentOut,
+    StreamHealthOut,
+    TranscriptOut,
+)
 from .slot import EngineSlot
+from .stream import handle as handle_stream
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,10 +58,17 @@ def create_app(
     engine: Engine | None = None,
     settings: Settings | None = None,
     decoder: Decoder | None = None,
+    stream_engine: Engine | None = None,
 ) -> FastAPI:
-    """The app; `engine` and `decoder` are the seams of the tests: a fake engine, a copy decoder."""
+    """The app; the engines and `decoder` are the seams of the tests: fakes, a copy decoder."""
     settings = settings or Settings.from_env()
     slot = EngineSlot(settings, engine)
+    # Dictation runs an engine of its own: Whisper has no streaming mode, so a lane may serve both
+    # (FTR.NAB.CHAT-0007 R3). An empty ASR_STREAM_ENGINE turns the route into a polite refusal.
+    stream_settings = settings.stream()
+    stream_slot = EngineSlot(stream_settings, stream_engine) if stream_settings else None
+    # The replicas carry the capacity of the lane: a dictation beyond this count is refused.
+    stream_gate = asyncio.Semaphore(settings.stream_sessions)
     decode = decoder or audio.decode_to_wav
     # One model of one process takes one recording at a time: the lanes get their capacity from
     # replicas (FTR.NAB.MEM-0003 arch §4), not from parallel calls into one model.
@@ -58,10 +76,14 @@ def create_app(
 
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         slot.start()
+        if stream_slot is not None:
+            stream_slot.start()
         try:
             yield
         finally:
             await slot.stop()
+            if stream_slot is not None:
+                await stream_slot.stop()
 
     app = FastAPI(
         title="nabu-asr",
@@ -71,6 +93,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.slot = slot
+    app.state.stream_slot = stream_slot
 
     @app.exception_handler(AsrError)
     async def _asr_error(_: Request, exc: AsrError) -> JSONResponse:
@@ -85,10 +108,19 @@ def create_app(
         responses={503: {"model": HealthOut, "description": "The weights are not loaded yet"}},
     )
     async def healthz(response: Response) -> HealthOut:
-        """Ready when the weights are loaded; the probes of the chart read the status code."""
+        """Ready when the weights are loaded; the probes of the chart read the status code.
+
+        A dictation engine loads beside the lane engine: its state is reported, and a failure of the
+        second model does not fail the lane.
+        """
         if not slot.ready:
             response.status_code = 503
-        return HealthOut(ok=slot.ready, engine=slot.name, model=slot.model)
+        stream = None
+        if stream_slot is not None:
+            stream = StreamHealthOut(
+                ok=stream_slot.ready, engine=stream_slot.name, model=stream_slot.model
+            )
+        return HealthOut(ok=slot.ready, engine=slot.name, model=slot.model, stream=stream)
 
     @app.get("/metrics", include_in_schema=False)
     def prometheus_metrics() -> Response:
@@ -104,6 +136,11 @@ def create_app(
                 for name, catalog in CATALOG.items()
             ]
         )
+
+    @app.websocket("/asr/stream")
+    async def stream(ws: WebSocket) -> None:
+        """Live dictation of the live lane: PCM in, the text of the utterance so far out (R1)."""
+        await handle_stream(ws, settings, stream_slot, stream_gate)
 
     @app.post(
         "/asr",

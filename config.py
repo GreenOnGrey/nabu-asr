@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 # The engines of the image (tech §2).
@@ -19,6 +19,13 @@ DEFAULT_MODELS = {"whisper": "small", "gigaam": "v4_rnnt"}
 DEFAULT_TIMEOUT = 7200.0
 # ASR_MODEL_PATH: the volume of weights, downloaded on the first start.
 DEFAULT_MODEL_PATH = Path("/models")
+# ASR_STREAM_CONTEXT_MS: the look-ahead of a dictation, one of the windows the model knows
+# (160, 320 or 640 ms): the longer the window, the better the text and the later it appears.
+DEFAULT_STREAM_CONTEXT_MS = 640
+# ASR_STREAM_SESSIONS: dictations one replica serves at once; each one keeps a state of its own.
+DEFAULT_STREAM_SESSIONS = 2
+# ASR_STREAM_MAX_SECONDS: the longest dictation; a longer one is closed with `timeout`.
+DEFAULT_STREAM_MAX_SECONDS = 300.0
 
 _DURATION = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
 _UNITS = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
@@ -41,7 +48,7 @@ def parse_duration(value: str) -> float:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR_MODEL_PATH and ASR_LANE."""
+    """The environment of one process: the engine of the lane and the model of dictation."""
 
     engine: str
     model: str
@@ -50,6 +57,13 @@ class Settings:
     timeout: float
     # The lane of the deployment: live (voice) or batch (meetings), a metric label.
     lane: str
+    # Live dictation (FTR.NAB.CHAT-0007 R3): an engine of its own, because Whisper does not stream.
+    # An empty stream engine means the deployment serves no dictation.
+    stream_engine: str | None = None
+    stream_model: str = ""
+    stream_context_ms: int = DEFAULT_STREAM_CONTEXT_MS
+    stream_sessions: int = DEFAULT_STREAM_SESSIONS
+    stream_max_seconds: float = DEFAULT_STREAM_MAX_SECONDS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -64,6 +78,25 @@ class Settings:
         lane = (values.get("ASR_LANE") or "live").strip().lower()
         if lane not in ("live", "batch"):
             raise ValueError(f"ASR_LANE={lane!r}: expected live or batch")
+        stream_engine = (values.get("ASR_STREAM_ENGINE") or "").strip().lower() or None
+        if stream_engine is not None and stream_engine not in ENGINES:
+            raise ValueError(
+                f"ASR_STREAM_ENGINE={stream_engine!r}: expected one of {', '.join(ENGINES)}"
+            )
+        stream_model = (values.get("ASR_STREAM_MODEL") or "").strip() or DEFAULT_MODELS[
+            stream_engine or engine
+        ]
+        stream_context_ms = _positive_int(
+            "ASR_STREAM_CONTEXT_MS",
+            (values.get("ASR_STREAM_CONTEXT_MS") or "").strip() or str(DEFAULT_STREAM_CONTEXT_MS),
+        )
+        stream_sessions = _positive_int(
+            "ASR_STREAM_SESSIONS",
+            (values.get("ASR_STREAM_SESSIONS") or "").strip() or str(DEFAULT_STREAM_SESSIONS),
+        )
+        stream_max_seconds = parse_duration(
+            (values.get("ASR_STREAM_MAX_SECONDS") or "").strip() or str(DEFAULT_STREAM_MAX_SECONDS)
+        )
         return cls(
             engine=engine,
             model=model,
@@ -71,4 +104,25 @@ class Settings:
             model_path=model_path,
             timeout=timeout,
             lane=lane,
+            stream_engine=stream_engine,
+            stream_model=stream_model,
+            stream_context_ms=stream_context_ms,
+            stream_sessions=stream_sessions,
+            stream_max_seconds=stream_max_seconds,
         )
+
+    def stream(self) -> Settings | None:
+        """The settings of the dictation engine, or None when the deployment serves no dictation."""
+        if not self.stream_engine:
+            return None
+        return replace(self, engine=self.stream_engine, model=self.stream_model)
+
+
+def _positive_int(name: str, value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{name}={value!r}: expected a positive integer") from exc
+    if number <= 0:
+        raise ValueError(f"{name}={value!r}: expected a positive integer")
+    return number
