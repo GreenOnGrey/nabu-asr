@@ -38,23 +38,19 @@ async def handle(
     gate: asyncio.Semaphore,
 ) -> None:
     """Serve one dictation: open a session, feed it the frames, answer the text so far."""
-    await ws.accept()
+    # A refusal is the handshake itself: the site records the voice as a file (CHAT-0007 R4).
     if stream_slot is None:
-        await _fail(ws, "stream_unavailable", "this deployment serves no dictation")
+        await _refuse(ws, "stream_unavailable", 1013)
         return
     requested = (ws.query_params.get("language") or AUTO_LANGUAGE).strip().lower()
     if requested != AUTO_LANGUAGE and requested not in stream_slot.languages:
-        await _fail(
-            ws,
-            "language_unsupported",
-            f"the {stream_slot.name} engine does not serve the language {requested!r}",
-            close_code=1008,
-        )
+        await _refuse(ws, "language_unsupported", 1008)
         return
     if gate.locked():
         # The replicas carry the capacity of the lane (arch §4): a busy lane refuses, never queues.
-        await _fail(ws, "stream_busy", "all dictations of this replica are busy", close_code=1013)
+        await _refuse(ws, "stream_busy", 1013)
         return
+    await ws.accept()
 
     lane = settings.lane
     started = time.monotonic()
