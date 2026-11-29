@@ -72,7 +72,8 @@ class GigaamEngine(Engine):
             model=self.model,
         )
 
-    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
+    def open_stream(self, language: str | None, context_ms: int, step_ms: int = 0) -> StreamSession:
+        del step_ms  # the model streams natively: the window is its own, not a re-recognition step
         # The dual-head v4 models stream with a saved context; an older single-head checkpoint has
         # none, and the attempt names the reason instead of inventing one.
         resolved = language or self.default_language

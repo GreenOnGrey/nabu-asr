@@ -51,7 +51,7 @@ def test_dictation_answers_the_text_so_far(
         final = ws.receive_json()
 
     assert final == {"text": "проверка диктовки", "final": True}
-    assert dictation.streams == [("ru", 640)]
+    assert dictation.streams == [("ru", 640, 0)]
     assert dictation.stream.finished
     assert dictation.stream.closed
     assert dictation.stream.samples == 3200
@@ -70,7 +70,7 @@ def test_dictation_uses_the_language_of_the_engine_by_default(
         ws.send_text('{"stop": true}')
         ws.receive_json()
 
-    assert dictation.streams == [(None, 640)]
+    assert dictation.streams == [(None, 640, 0)]
 
 
 # STR-02
@@ -108,4 +108,39 @@ def test_healthz_names_the_dictation_engine(
     body = client.get("/healthz").json()
 
     assert body["ok"] is True
-    assert body["stream"] == {"ok": True, "engine": "fake", "model": "fake-stream"}
+    assert body["stream"] == {
+        "ok": True,
+        "engine": "fake",
+        "model": "fake-stream",
+        "languages": ["en", "ru"],
+    }
+
+
+# FTR.NAB.CHAT-0007 R3: an engine without a streaming mode dictates by windows (the tests give the
+# recogniser itself: no weights, no ffmpeg).
+def test_chunked_dictation_keeps_closed_windows_and_repeats_the_open_one() -> None:
+    from engines.whisper import _ChunkedStream
+
+    calls: list[tuple[int, str | None]] = []
+
+    def recognise(pcm: bytes, language: str | None) -> str:
+        calls.append((len(pcm), language))
+        return ("one", "two", "three", "four")[len(calls) - 1]
+
+    stream = _ChunkedStream(recognise, "ru", step_ms=100, max_window_s=0.2)
+    frame = b"\x00\x00" * 1600  # 0.1 s
+
+    assert stream.feed(frame) == "one"
+    assert stream.feed(frame) == "two"  # the open window is recognised as a whole
+    assert stream.feed(frame) == "two three"  # the closed window stays
+    # the open window is recognised once more: its words replace the earlier reading of it
+    assert stream.finish() == "two four"
+    assert all(language == "ru" and size >= 3200 for size, language in calls)
+
+
+def test_step_of_a_chunked_dictation_is_a_setting() -> None:
+    """ASR_STREAM_STEP_MS reaches the engine; the default is the engine's own step."""
+    settings = Settings.from_env({"ASR_ENGINE": "whisper", "ASR_STREAM_ENGINE": "whisper"})
+    assert settings.stream_step_ms == 0
+    slow = Settings.from_env({"ASR_STREAM_ENGINE": "whisper", "ASR_STREAM_STEP_MS": "1500"})
+    assert slow.stream_step_ms == 1500

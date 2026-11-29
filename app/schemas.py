@@ -25,6 +25,8 @@ class StreamHealthOut(BaseModel):
     ok: bool
     engine: str
     model: str
+    # The languages of the dictation engine: the site offers the stream only for them (R3).
+    languages: list[str]
 
 
 class HealthOut(BaseModel):

@@ -118,7 +118,10 @@ def create_app(
         stream = None
         if stream_slot is not None:
             stream = StreamHealthOut(
-                ok=stream_slot.ready, engine=stream_slot.name, model=stream_slot.model
+                ok=stream_slot.ready,
+                engine=stream_slot.name,
+                model=stream_slot.model,
+                languages=sorted(stream_slot.languages),
             )
         return HealthOut(ok=slot.ready, engine=slot.name, model=slot.model, stream=stream)
 

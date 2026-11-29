@@ -72,6 +72,7 @@ async def handle(
                 engine.open_stream,
                 None if requested == AUTO_LANGUAGE else requested,
                 settings.stream_context_ms,
+                settings.stream_step_ms,
             )
             result = "ok"
             while True:
@@ -134,6 +135,12 @@ def _control(frame: str | None) -> bool | None:
     if not isinstance(value, dict):
         return None
     return value.get("stop") is True
+
+
+async def _refuse(ws: WebSocket, code: str, close_code: int) -> None:
+    """Refuse the handshake: the browser sees a failed upgrade and records a file instead (R4)."""
+    log.info("dictation refused: %s", code)
+    await ws.close(close_code)
 
 
 async def _fail(ws: WebSocket, code: str, message: str, close_code: int = 1011) -> None:
