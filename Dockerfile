@@ -32,6 +32,10 @@ RUN if [ -n "${ASR_EXTRAS}" ]; then \
     else \
         pip install .; \
     fi
+# faster-whisper opens every file with av.open(..., metadata_errors=...), which PyAV 19 removed: a newer
+# wheel turns every recognition into a TypeError while /healthz stays green. The build fails here instead
+# of shipping an image that cannot recognise.
+RUN case ",${ASR_EXTRAS}," in *,whisper,*) python -c "import av; assert int(av.__version__.split('.')[0]) < 19, f'PyAV {av.__version__} removed metadata_errors: faster-whisper needs av<19'" ;; esac
 # GigaAM pins onnx==1.19.*, which carries fixable HIGH CVEs. The 1.21 API is compatible and the image
 # scan blocks a HIGH with a fix (CVE-2026-27489, CVE-2026-34445); install it after the resolver.
 RUN case ",${ASR_EXTRAS}," in *,gigaam,*) pip install --no-deps --upgrade "onnx==1.21.0" ;; esac
