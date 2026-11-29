@@ -81,5 +81,28 @@ def test_languages_of_the_engines() -> None:
 
 
 def test_catalog_has_the_models_of_the_spec() -> None:
-    assert CATALOG["whisper"] == ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
-    assert CATALOG["gigaam"] == ("v4_rnnt", "v4_ctc")
+    whisper = CATALOG["whisper"]
+    assert {
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v1",
+        "large-v2",
+        "large-v3",
+        "large-v3-turbo",
+        "turbo",
+    } <= set(whisper)
+    assert {"small.en", "distil-large-v3"} <= set(whisper)
+    assert CATALOG["gigaam"] == (
+        "v1_ctc",
+        "v1_rnnt",
+        "v2_ctc",
+        "v2_rnnt",
+        "v3_ctc",
+        "v3_rnnt",
+        "v3_e2e_ctc",
+        "v3_e2e_rnnt",
+        "v4_ctc",
+        "v4_rnnt",
+    )

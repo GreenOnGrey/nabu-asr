@@ -162,7 +162,19 @@ def test_models_lists_both_engines(client: TestClient) -> None:
     assert set(engines) == {"whisper", "gigaam"}
     assert "large-v3-turbo" in engines["whisper"]
     assert "small" in engines["whisper"]
-    assert engines["gigaam"] == ["v4_rnnt", "v4_ctc"]
+    assert "distil-large-v3" in engines["whisper"]
+    assert engines["gigaam"] == [
+        "v1_ctc",
+        "v1_rnnt",
+        "v2_ctc",
+        "v2_rnnt",
+        "v3_ctc",
+        "v3_rnnt",
+        "v3_e2e_ctc",
+        "v3_e2e_rnnt",
+        "v4_ctc",
+        "v4_rnnt",
+    ]
 
 
 def test_no_transcript_in_the_log(
