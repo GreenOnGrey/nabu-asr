@@ -5,8 +5,13 @@ two lanes (voice — high priority, meeting recordings — background).
 
 - `POST /asr` — multipart `audio_file`, `language` (`auto` by default), `output=json`, `vad_filter=true`;
   answers `{ text, segments: [{ start, end, text }], language, engine, model }`.
-- `GET /healthz` — `{ ok, engine, model }`; 200 only when the weights are loaded, 503 with `ok: false`
-  while they download or when the model cannot be loaded.
+- `WS /asr/stream` — live dictation (FTR.NAB.CHAT-0007 R1): binary frames of 16 kHz mono s16le PCM in,
+  JSON `{ text, final }` out with the whole text of the utterance; `{"stop": true}` finishes. The
+  engine of a dictation is `ASR_STREAM_ENGINE`/`ASR_STREAM_MODEL` (`gigaam`, `v4_rnnt`), because
+  Whisper has no streaming mode; an empty `ASR_STREAM_ENGINE` answers the refusal.
+- `GET /healthz` — `{ ok, engine, model, stream }`; 200 only when the weights are loaded, 503 with
+  `ok: false` while they download or when the model cannot be loaded. `stream` names the dictation
+  model and its readiness, or is `null` when the deployment serves no dictation.
 - `GET /models` — the engines of the image and the models a deployment may choose.
 - `GET /metrics` — Prometheus metrics of the lane: requests and results, queue depth and wait, request
   and recognition time, audio seconds, and `nabu_speech_info{lane, engine, model}`.
@@ -28,6 +33,11 @@ failure). There is no diarization in v1.
 | `ASR_MODEL_REVISION` | empty | The pinned revision of the weights; Whisper takes an Hugging Face revision. GigaAM's checkpoint revision is the commit of the `gigaam` package pinned in `pyproject.toml` |
 | `ASR_MODEL_PATH` | `/models` | The volume of the weights — a cache, not a part of the image |
 | `ASR_TIMEOUT` | `2h` | The longest recognition of one request (`7200`, `90m`, `1h30m`); a longer one answers `500 timeout` |
+| `ASR_STREAM_ENGINE` | empty | The engine of live dictation (`whisper` or `gigaam`); empty — no dictation |
+| `ASR_STREAM_MODEL` | `v4_rnnt` | The model of the dictation engine |
+| `ASR_STREAM_CONTEXT_MS` | `640` | The look-ahead of a dictation: `160`, `320` or `640` ms |
+| `ASR_STREAM_SESSIONS` | `2` | Dictations one replica serves at once; a further one is refused |
+| `ASR_STREAM_MAX_SECONDS` | `300` | The longest dictation; a longer one ends with `timeout` |
 
 Languages: Whisper serves the interface languages of Nabu (`ru`, `en`, `de`, `es`, `fr`, `it`, `zh`) and
 detects one on `auto`; GigaAM v4 serves `ru` and `en` and takes `ru` on `auto`. A language the chosen
@@ -36,7 +46,9 @@ engine cannot serve is `422 language_unsupported`, and `nabu-core` hides the mic
 recording with the VAD of the model, so the flag is accepted and does not change it.
 
 Errors are `{ code, message }`: `language_unsupported` and `audio_invalid` (422), `engine_unavailable`,
-`timeout` and `recognition_failed` (500).
+`timeout` and `recognition_failed` (500). In the stream they arrive as `{ "error": { code, message } }`
+and a close: `1008` — the language or a control frame, `1013` — no stream engine or all sessions busy,
+`1011` — a failure or a timeout. Dictation languages are those of its engine (`ru`, `en`).
 
 ## Development
 

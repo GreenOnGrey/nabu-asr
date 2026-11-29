@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from config import Settings
 
-from .base import Engine, EngineNotInstalled, Segment, Transcript
+from .base import Engine, EngineNotInstalled, Segment, StreamNotSupported, StreamSession, Transcript
 
 # The interface languages of Nabu (FTR.NAB.MEM-0003 tech §2, nabu-asr.openapi.yaml). `auto` is not a
 # language: it asks the engine to detect one, or to take its own.
@@ -62,6 +62,8 @@ __all__ = [
     "Engine",
     "EngineNotInstalled",
     "Segment",
+    "StreamNotSupported",
+    "StreamSession",
     "Transcript",
     "build_engine",
     "supported_languages",

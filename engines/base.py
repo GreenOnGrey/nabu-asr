@@ -36,6 +36,30 @@ class EngineNotInstalled(RuntimeError):
     """The engine extra is missing from the image. The message names the extra and nothing else."""
 
 
+class StreamNotSupported(RuntimeError):
+    """The engine has no streaming mode: live dictation needs one (FTR.NAB.CHAT-0007 R3)."""
+
+
+class StreamSession(ABC):
+    """One dictation: 16 kHz mono s16le PCM in, the text so far out.
+
+    The session keeps its state between frames, so the text of a frame is the whole utterance, not
+    a piece of it: the caller replaces what it shows instead of appending.
+    """
+
+    @abstractmethod
+    def feed(self, pcm: bytes) -> str:
+        """Take a piece of the utterance; answer the text so far."""
+
+    @abstractmethod
+    def finish(self) -> str:
+        """Finish the utterance; answer the text so far."""
+
+    def close(self) -> None:
+        """Release the state of the utterance; the default is nothing to release."""
+        return None
+
+
 class Engine(ABC):
     """One loaded model. `languages` are the codes the engine serves; `auto` is always allowed."""
 
@@ -49,6 +73,10 @@ class Engine(ABC):
     @abstractmethod
     def transcribe(self, audio: Path, *, language: str | None, vad_filter: bool) -> Transcript:
         """Recognise `audio` (a 16 kHz mono WAV). `language` is None for `auto`."""
+
+    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
+        """Open a dictation; the default is an engine that streams nothing."""
+        raise StreamNotSupported(f"the {self.name} engine has no streaming mode")
 
     def close(self) -> None:
         """Release the model; the default is nothing to release."""
