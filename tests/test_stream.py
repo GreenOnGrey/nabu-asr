@@ -9,6 +9,7 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app import create_app
 from config import Settings
@@ -77,13 +78,14 @@ def test_dictation_uses_the_language_of_the_engine_by_default(
 def test_dictation_refuses_a_language_the_engine_does_not_serve(
     streamed: tuple[TestClient, FakeEngine, FakeEngine],
 ) -> None:
-    """422 of the HTTP contract becomes a close with the same code in the stream."""
+    """The refusal is the failed handshake: the site records a file at once (tech §2.1, A12)."""
     client, _, dictation = streamed
 
-    with client.websocket_connect("/asr/stream?language=de") as ws:
-        message = ws.receive_json()
+    sent = client.websocket_connect("/asr/stream?language=de")
+    with pytest.raises(WebSocketDisconnect) as refused, sent as ws:
+        ws.receive_json()
 
-    assert message["error"]["code"] == "language_unsupported"
+    assert refused.value.code == 1008
     assert dictation.streams == []
 
 
@@ -91,11 +93,12 @@ def test_dictation_refuses_a_language_the_engine_does_not_serve(
 def test_dictation_needs_a_dictation_engine(
     client: TestClient,
 ) -> None:
-    """A lane without ASR_STREAM_ENGINE answers the refusal, not a broken session."""
-    with client.websocket_connect("/asr/stream?language=ru") as ws:
-        message = ws.receive_json()
+    """A stand without dictation refuses the handshake, not a broken session (R4)."""
+    sent = client.websocket_connect("/asr/stream?language=ru")
+    with pytest.raises(WebSocketDisconnect) as refused, sent as ws:
+        ws.receive_json()
 
-    assert message["error"]["code"] == "stream_unavailable"
+    assert refused.value.code == 1013
 
 
 # STR-04
