@@ -20,7 +20,9 @@ dependencies = [
 # The engines are extras: the contract tests and the image without weights need neither (AGENTS.md).
 # The GigaAM sources of PyPI are stale (no v4), so the engine is pinned to a commit of its repository:
 # the checkpoint revision of GigaAM is the revision of this package.
-whisper = ["faster-whisper>=1.0"]
+# faster-whisper 1.2.1 calls av.open(..., metadata_errors=...), which PyAV removed in 19.0: the image
+# must keep av below it, or every recognition fails on a TypeError while /healthz stays green.
+whisper = ["faster-whisper>=1.0", "av>=14,<19"]
 gigaam = [
   "gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@e9bbf2e773eedd217c6f0d3b89b9728c41332b7d",
 ]
