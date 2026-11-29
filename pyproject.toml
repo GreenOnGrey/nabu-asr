@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nabu-asr"
+version = "0.1.0"
+description = "Speech recognition service of the Nabu stand: one HTTP contract, the Whisper and GigaAM engines."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "python-multipart>=0.0.12",
+  "prometheus-client>=0.20",
+]
+
+[project.optional-dependencies]
+# The engines are extras: the contract tests and the image without weights need neither (AGENTS.md).
+# The GigaAM sources of PyPI are stale (no v4), so the engine is pinned to a commit of its repository:
+# the checkpoint revision of GigaAM is the revision of this package.
+whisper = ["faster-whisper>=1.0"]
+gigaam = [
+  "gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@e9bbf2e773eedd217c6f0d3b89b9728c41332b7d",
+]
+dev = [
+  "pytest>=8",
+  "httpx>=0.27",
+  "ruff>=0.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/GreenOnGrey/nabu-asr"
+
+[tool.setuptools]
+py-modules = ["audio", "config"]
+
+[tool.setuptools.packages.find]
+include = ["app*", "engines*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+markers = [
+  "slow: needs a real model and its weights; skipped unless ASR_REAL_MODEL and ASR_REAL_AUDIO are set",
+]
