@@ -7,8 +7,10 @@ two lanes (voice — high priority, meeting recordings — background).
   answers `{ text, segments: [{ start, end, text }], language, engine, model }`.
 - `WS /asr/stream` — live dictation (FTR.NAB.CHAT-0007 R1): binary frames of 16 kHz mono s16le PCM in,
   JSON `{ text, final }` out with the whole text of the utterance; `{"stop": true}` finishes. The
-  engine of a dictation is `ASR_STREAM_ENGINE`/`ASR_STREAM_MODEL` (`gigaam`, `v4_rnnt`), because
-  Whisper has no streaming mode; an empty `ASR_STREAM_ENGINE` answers the refusal.
+  engine of a dictation is `ASR_STREAM_ENGINE`/`ASR_STREAM_MODEL`: `gigaam` (`v4_rnnt`) streams
+  natively, `whisper` has no streaming mode and dictates by windows (the open one is recognised
+  again every `ASR_STREAM_STEP_MS`, by default 2 s). An empty `ASR_STREAM_ENGINE` — no dictation: the
+  handshake is refused, and the site records the voice as a file.
 - `GET /healthz` — `{ ok, engine, model, stream }`; 200 only when the weights are loaded, 503 with
   `ok: false` while they download or when the model cannot be loaded. `stream` names the dictation
   model and its readiness, or is `null` when the deployment serves no dictation.
@@ -35,7 +37,8 @@ failure). There is no diarization in v1.
 | `ASR_TIMEOUT` | `2h` | The longest recognition of one request (`7200`, `90m`, `1h30m`); a longer one answers `500 timeout` |
 | `ASR_STREAM_ENGINE` | empty | The engine of live dictation (`whisper` or `gigaam`); empty — no dictation |
 | `ASR_STREAM_MODEL` | `v4_rnnt` | The model of the dictation engine |
-| `ASR_STREAM_CONTEXT_MS` | `640` | The look-ahead of a dictation: `160`, `320` or `640` ms |
+| `ASR_STREAM_CONTEXT_MS` | `640` | The look-ahead of a native stream (`gigaam`): `160`, `320` or `640` ms |
+| `ASR_STREAM_STEP_MS` | `0` | How often a window of a `whisper` dictation is recognised; 0 — 2000 ms |
 | `ASR_STREAM_SESSIONS` | `2` | Dictations one replica serves at once; a further one is refused |
 | `ASR_STREAM_MAX_SECONDS` | `300` | The longest dictation; a longer one ends with `timeout` |
 
@@ -46,9 +49,10 @@ engine cannot serve is `422 language_unsupported`, and `nabu-core` hides the mic
 recording with the VAD of the model, so the flag is accepted and does not change it.
 
 Errors are `{ code, message }`: `language_unsupported` and `audio_invalid` (422), `engine_unavailable`,
-`timeout` and `recognition_failed` (500). In the stream they arrive as `{ "error": { code, message } }`
-and a close: `1008` — the language or a control frame, `1013` — no stream engine or all sessions busy,
-`1011` — a failure or a timeout. Dictation languages are those of its engine (`ru`, `en`).
+`timeout` and `recognition_failed` (500). A dictation the service cannot serve — no stream engine, a
+language of another engine, all sessions busy — is a failed handshake; a failure inside an open stream
+is `{ "error": { code, message } }` and a close (`1008`, `1011`). Dictation languages are those of its
+engine: `gigaam` — `ru` and `en`, `whisper` — the interface languages.
 
 ## Development
 
