@@ -62,6 +62,7 @@ class Settings:
     stream_engine: str | None = None
     stream_model: str = ""
     stream_context_ms: int = DEFAULT_STREAM_CONTEXT_MS
+    stream_step_ms: int = 0
     stream_sessions: int = DEFAULT_STREAM_SESSIONS
     stream_max_seconds: float = DEFAULT_STREAM_MAX_SECONDS
 
@@ -94,6 +95,9 @@ class Settings:
             "ASR_STREAM_SESSIONS",
             (values.get("ASR_STREAM_SESSIONS") or "").strip() or str(DEFAULT_STREAM_SESSIONS),
         )
+        stream_step_ms = _positive_int(
+            "ASR_STREAM_STEP_MS", (values.get("ASR_STREAM_STEP_MS") or "").strip() or "0", zero=True
+        )
         stream_max_seconds = parse_duration(
             (values.get("ASR_STREAM_MAX_SECONDS") or "").strip() or str(DEFAULT_STREAM_MAX_SECONDS)
         )
@@ -107,6 +111,7 @@ class Settings:
             stream_engine=stream_engine,
             stream_model=stream_model,
             stream_context_ms=stream_context_ms,
+            stream_step_ms=stream_step_ms,
             stream_sessions=stream_sessions,
             stream_max_seconds=stream_max_seconds,
         )
@@ -118,11 +123,12 @@ class Settings:
         return replace(self, engine=self.stream_engine, model=self.stream_model)
 
 
-def _positive_int(name: str, value: str) -> int:
+def _positive_int(name: str, value: str, zero: bool = False) -> int:
+    """A whole number; `zero` allows 0 as "the engine's own choice" (ASR_STREAM_STEP_MS)."""
     try:
         number = int(value)
     except ValueError as exc:
         raise ValueError(f"{name}={value!r}: expected a positive integer") from exc
-    if number <= 0:
+    if number < 0 or (number == 0 and not zero):
         raise ValueError(f"{name}={value!r}: expected a positive integer")
     return number

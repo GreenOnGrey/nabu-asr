@@ -74,8 +74,13 @@ class Engine(ABC):
     def transcribe(self, audio: Path, *, language: str | None, vad_filter: bool) -> Transcript:
         """Recognise `audio` (a 16 kHz mono WAV). `language` is None for `auto`."""
 
-    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
-        """Open a dictation; the default is an engine that streams nothing."""
+    def open_stream(self, language: str | None, context_ms: int, step_ms: int = 0) -> StreamSession:
+        """Open a dictation; the default is an engine that streams nothing.
+
+        `context_ms` is the look-ahead of an engine that streams natively; `step_ms` is how often an
+        engine without one recognises the window so far (whisper, FTR.NAB.CHAT-0007 R3); 0 — the
+        engine's own choice.
+        """
         raise StreamNotSupported(f"the {self.name} engine has no streaming mode")
 
     def close(self) -> None:

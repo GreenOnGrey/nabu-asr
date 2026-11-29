@@ -55,10 +55,10 @@ class FakeEngine(Engine):
         self.detected_language = "ru"
         self.failure: Exception | None = None
         self.stream = FakeStream()
-        self.streams: list[tuple[str | None, int]] = []
+        self.streams: list[tuple[str | None, int, int]] = []
 
-    def open_stream(self, language: str | None, context_ms: int) -> StreamSession:
-        self.streams.append((language, context_ms))
+    def open_stream(self, language: str | None, context_ms: int, step_ms: int = 0) -> StreamSession:
+        self.streams.append((language, context_ms, step_ms))
         return self.stream
 
     def transcribe(self, audio: Path, *, language: str | None, vad_filter: bool) -> Transcript:
