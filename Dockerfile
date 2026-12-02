@@ -39,6 +39,10 @@ RUN case ",${ASR_EXTRAS}," in *,whisper,*) python -c "import av; assert int(av._
 # GigaAM pins onnx==1.19.*, which carries fixable HIGH CVEs. The 1.21 API is compatible and the image
 # scan blocks a HIGH with a fix (CVE-2026-27489, CVE-2026-34445); install it after the resolver.
 RUN case ",${ASR_EXTRAS}," in *,gigaam,*) pip install --no-deps --upgrade "onnx==1.21.0" ;; esac
+# uvicorn answers the WebSocket of live dictation only with a protocol library installed; without it the
+# handshake of /asr/stream is a 404 while /healthz stays green (FTR.NAB.CHAT-0007). The build fails here
+# instead of shipping an image whose dictation never opens.
+RUN python -c "from uvicorn.protocols.websockets.auto import AutoWebSocketsProtocol as A; assert A is not None"
 
 
 FROM python:3.12-slim-bookworm
@@ -49,7 +53,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp
 
 # ffmpeg decodes every upload to one 16 kHz mono WAV (audio.py); the image needs nothing else.
-RUN apt-get update \
+# APT_REFRESH comes from the workflow with every build: a cached layer would keep an outdated Debian
+# package whose fix is already published, and the scan of the image would block it (zlib1g on 2026-12-02).
+ARG APT_REFRESH=0
+RUN echo "apt refresh $APT_REFRESH" \
+    && apt-get update \
     && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
