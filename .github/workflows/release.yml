@@ -55,6 +55,9 @@ jobs:
           push: true
           sbom: true
           provenance: mode=max
+          # The apt layer of the image is rebuilt every run: a cached one keeps a Debian package whose
+          # fix is already published, and the scan below blocks it.
+          build-args: APT_REFRESH=${{ github.run_id }}
           tags: |
             ${{ needs.meta.outputs.image }}:${{ needs.meta.outputs.tag }}
             ${{ needs.meta.outputs.image }}:sha-${{ github.sha }}

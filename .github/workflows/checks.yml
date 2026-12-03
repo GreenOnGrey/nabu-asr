@@ -47,6 +47,9 @@ jobs:
           context: .
           load: true
           tags: nabu-asr:ci
+          # The apt layer of the image is rebuilt every run: a cached one keeps a Debian package whose
+          # fix is already published, and the scan below blocks it.
+          build-args: APT_REFRESH=${{ github.run_id }}
           cache-from: type=gha,scope=nabu-asr
           cache-to: type=gha,mode=max,scope=nabu-asr
       - name: Smoke of the image

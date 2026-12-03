@@ -12,6 +12,11 @@ requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.30",
+  # The live dictation is a WebSocket (FTR.NAB.CHAT-0007): uvicorn serves one only when a library of the
+  # protocol is installed, and without it the handshake of /asr/stream is answered with 404 while /healthz
+  # stays green. uvicorn's `auto` protocol takes the sans-IO implementation of websockets; the handshake
+  # test of the stream checks the pair at every version the range allows.
+  "websockets>=13",
   "python-multipart>=0.0.12",
   "prometheus-client>=0.20",
   # The state and the audio of a job of the batch lane (FTR.NAB.MEM-0003 tech §2).

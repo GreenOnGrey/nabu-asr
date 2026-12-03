@@ -5,11 +5,18 @@ FTR.NAB.CHAT-0007 qa: STR-01, STR-02, STR-03, STR-04.
 
 from __future__ import annotations
 
+import socket
+import threading
+import time
 from collections.abc import Iterator
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.applications import Starlette
+from starlette.routing import WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from websockets.sync.client import connect
 
 from app import create_app
 from config import Settings
@@ -147,3 +154,36 @@ def test_step_of_a_chunked_dictation_is_a_setting() -> None:
     assert settings.stream_step_ms == 0
     slow = Settings.from_env({"ASR_STREAM_ENGINE": "whisper", "ASR_STREAM_STEP_MS": "1500"})
     assert slow.stream_step_ms == 1500
+
+
+def test_uvicorn_serves_the_dictation_stream() -> None:
+    """STR-01: uvicorn answers a WebSocket handshake with the installed websockets library.
+
+    Without one the handshake of /asr/stream is answered with 404 while /healthz stays green; the
+    TestClient speaks ASGI directly and does not see the difference.
+    """
+
+    async def echo(ws: WebSocket) -> None:
+        await ws.accept()
+        await ws.send_text("ok")
+        await ws.close()
+
+    app = Starlette(routes=[WebSocketRoute("/ws", echo)])
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started:
+            if time.monotonic() > deadline:
+                raise AssertionError("uvicorn did not start")
+            time.sleep(0.01)
+        with connect(f"ws://127.0.0.1:{port}/ws", open_timeout=5) as client:
+            assert client.recv() == "ok"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
