@@ -1,7 +1,9 @@
 # Release of nabu-asr (AGENTS.md, FTR.NAB.MEM-0003 tech §2): a tag vX.Y.Z runs the checks, builds the
-# image of both engines, signs it with cosign, scans it and pushes ghcr.io/greenongrey/nabu-asr:X.Y.Z.
-# The release does not deploy: the chart is released with installer, and the weights are not in the
-# image — they are downloaded to the volume of a lane on its first start.
+# image of both engines, signs it with cosign, scans it and pushes ghcr.io/greenongrey/nabu-asr:X.Y.Z,
+# and opens the PR of the version in installer (R25), as a tag of nabu-core or nabu-web does.
+# The release does not roll out: the chart is released with installer, and the weights are not in the
+# image — they are downloaded to the volume of a lane on its first start. The stand takes the image of the
+# set with `installer up`; the recogniser of our production is rolled out with bin/nabu-deploy.
 name: release
 on:
   push:
@@ -113,3 +115,14 @@ jobs:
           else
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "$NOTES"
           fi
+
+  versions:
+    needs: [meta, build, scan]
+    permissions: {}
+    uses: GreenOnGrey/installer/.github/workflows/version-pr.yml@4c88586722c846e32753e084f894c535c31bb16a # v0.3.75
+    with:
+      component: nabu-asr
+      tag: ${{ needs.meta.outputs.tag }}
+      app_id: ${{ vars.VERSIONS_APP_ID }}
+    secrets:
+      VERSIONS_APP_PRIVATE_KEY: ${{ secrets.VERSIONS_APP_PRIVATE_KEY }}
