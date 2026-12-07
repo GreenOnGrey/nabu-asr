@@ -54,11 +54,9 @@ class GigaamEngine(Engine):
         )
         # The v4 models are dual-head: the end-to-end head is the text, the raw head the same in
         # characters of the model. The older single-head models return the result itself.
-        head = result
-        if isinstance(result, dict):
-            head = result.get("e2e") or next(iter(result.values()), None)
-            if head is None:
-                raise RuntimeError("the model returned no head")
+        head = _head_of(result)
+        if head is None:
+            raise RuntimeError("the model returned no head")
         pieces = tuple(
             Segment(start=float(segment.start), end=float(segment.end), text=segment.text.strip())
             for segment in head.segments
@@ -81,7 +79,12 @@ class GigaamEngine(Engine):
 
 
 class _GigaamStream(StreamSession):
-    """A dictation of the GigaAM model: a packet in, the text of the utterance so far out."""
+    """A dictation of the GigaAM model: a packet in, the text of the utterance so far out.
+
+    `transcribe_partial` answers the new text of a packet, not the utterance (its `_publish`
+    returns `text[len(state.published):]`), so the session accumulates the raw answers itself;
+    the accumulator is the text so far (FTR.NAB.CHAT-0007 R1, tech §2).
+    """
 
     def __init__(self, model: Any, language: str, context_ms: int, name: str) -> None:
         import gigaam
@@ -94,6 +97,7 @@ class _GigaamStream(StreamSession):
             # The frontend of the checkpoint cannot stream (a 2-D subsampling or a centred window).
             raise StreamNotSupported(f"the gigaam model {name} does not stream: {exc}") from exc
         self._sample_rate = self._stream.sample_rate
+        self._text = ""
 
     @property
     def seconds(self) -> float:
@@ -101,22 +105,36 @@ class _GigaamStream(StreamSession):
 
     def feed(self, pcm: bytes) -> str:
         wave = self._torch.frombuffer(bytearray(pcm), dtype=self._torch.int16)
-        return _head_text(self._stream.transcribe_partial(wave.to(self._torch.float32) / 32768.0))
+        return self._accumulate(
+            self._stream.transcribe_partial(wave.to(self._torch.float32) / 32768.0)
+        )
 
     def finish(self) -> str:
         empty = self._torch.empty(0, dtype=self._torch.float32)
-        return _head_text(self._stream.transcribe_partial(empty, final=True))
+        return self._accumulate(self._stream.transcribe_partial(empty, final=True))
+
+    def _accumulate(self, result: Any) -> str:
+        # The answer is a character-continuation of the published text: it is appended as it is,
+        # never stripped, or the space that starts a word would be lost. The package rstrips the
+        # replacement character of an unfinished symbol, so only the final packet can end with one.
+        self._text += _head_raw(result)
+        return self._text.strip().rstrip("\ufffd").strip()
 
 
-def _head_text(result: Any) -> str:
-    """The text of one packet: the end-to-end head of a dual model, the head of a single one."""
-    head = result
+def _head_of(result: Any) -> Any:
+    """The head of the engine answer: the end-to-end one of a dual model, else the only one."""
     if isinstance(result, dict):
-        head = result.get("e2e") or next(iter(result.values()), None)
-        if head is None:
-            return ""
+        return result.get("e2e") or next(iter(result.values()), None)
+    return result
+
+
+def _head_raw(result: Any) -> str:
+    """The answer of the engine head, its whitespace untouched: a packet answer is a piece."""
+    head = _head_of(result)
+    if head is None:
+        return ""
     text = getattr(head, "text", "")
-    return text.strip() if isinstance(text, str) else ""
+    return text if isinstance(text, str) else ""
 
 
 def _text_of(head: Any, pieces: tuple[Segment, ...]) -> str:
