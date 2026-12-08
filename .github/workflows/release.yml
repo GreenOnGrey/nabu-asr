@@ -1,9 +1,12 @@
-# Release of nabu-asr (AGENTS.md, FTR.NAB.MEM-0003 tech §2): a tag vX.Y.Z runs the checks, builds the
-# image of both engines, signs it with cosign, scans it and pushes ghcr.io/greenongrey/nabu-asr:X.Y.Z,
-# and opens the PR of the version in installer (R25), as a tag of nabu-core or nabu-web does.
-# The release does not roll out: the chart is released with installer, and the weights are not in the
-# image — they are downloaded to the volume of a lane on its first start. The stand takes the image of the
-# set with `installer up`; the recogniser of our production is rolled out with bin/nabu-deploy.
+# Release of nabu-asr (AGENTS.md, FTR.NAB.MEM-0003 tech §2, FTR.NAB.CMN-0001 arch §11): a tag vX.Y.Z runs
+# the checks, builds the image of both engines, signs it with cosign, scans it and pushes
+# ghcr.io/greenongrey/nabu-asr:X.Y.Z, then rolls it out to the stand with the reusable workflow
+# deploy-component.yml of the repository nabu and opens the PR of the version in installer (R25) —
+# as a tag of nabu-web does (nabu-core adds a manual re-rollout and the signature check of an image
+# built earlier). The repository or organization variable
+# AUTO_DEPLOY=false turns off the rollout (the build, the scan and the publishing go on).
+# The chart is released with installer; the weights are not in the image — they are downloaded to the
+# volume of a lane on its first start.
 name: release
 on:
   push:
@@ -116,13 +119,18 @@ jobs:
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "$NOTES"
           fi
 
-  versions:
-    needs: [meta, build, scan]
-    permissions: {}
-    uses: GreenOnGrey/installer/.github/workflows/version-pr.yml@4c88586722c846e32753e084f894c535c31bb16a # v0.3.75
+  deploy:
+    needs: [meta, scan]
+    if: >-
+      always() && needs.meta.result == 'success' &&
+      needs.scan.result == 'success' && vars.AUTO_DEPLOY != 'false'
+    permissions: { contents: read, packages: read, id-token: write }
+    # The tag is pinned in deploy/versions.env and checked by deploy/sync-ref.sh --check (uses: takes
+    # no expressions). CHART_VERSION is the stand's chart; the version PR of the rollout is opened by
+    # the versions job of the called workflow.
+    uses: GreenOnGrey/nabu/.github/workflows/deploy-component.yml@v0.1.5
     with:
       component: nabu-asr
       tag: ${{ needs.meta.outputs.tag }}
-      app_id: ${{ vars.VERSIONS_APP_ID }}
-    secrets:
-      VERSIONS_APP_PRIVATE_KEY: ${{ secrets.VERSIONS_APP_PRIVATE_KEY }}
+      environment: production
+    secrets: inherit

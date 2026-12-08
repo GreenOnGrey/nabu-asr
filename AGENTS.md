@@ -66,8 +66,9 @@ config.py            ASR_ENGINE, ASR_MODEL, ASR_MODEL_REVISION, ASR_TIMEOUT, ASR
 tests/               contract tests with a fake engine; a marked slow test for a real model
 Dockerfile           no model weights baked in; weights go to the cache PVC
 pyproject.toml
-.github/workflows/checks.yml   ruff, pytest, actionlint, image build and scan
-.github/workflows/release.yml  build, sign, trivy, push on a tag
+.github/workflows/checks.yml   ruff, pytest, actionlint, DEPLOY_WORKFLOW_REF, image build and scan
+.github/workflows/release.yml  build, sign, trivy, push, the rollout on a tag
+deploy/              versions.env (DEPLOY_WORKFLOW_REF, CHART_VERSION) and sync-ref.sh
 tests/test.sh        smoke of the built image
 ```
 
@@ -104,7 +105,8 @@ pinned version. Name any job you could not run in your report, with the reason.
 - `Dockerfile`, `app/**`: `docker build`, `tests/test.sh`, and
   `trivy image --severity CRITICAL,HIGH --ignore-unfixed nabu-asr:dev`; accepted findings, if any, go to
   `.trivyignore.yaml` with a reason and an expiry.
-- `.github/**`: `actionlint`.
+- `.github/**`, `deploy/versions.env`: `actionlint`, `deploy/sync-ref.sh --check`.
+  `DEPLOY_WORKFLOW_REF` and `CHART_VERSION` name tags that are already published.
 - A change of the HTTP contract updates `hammurapi-specs` and the client in `nabu-core` in the same piece of work.
 - Always, after the checks pass: run the `code-review` skill on the diff to be committed. Fix each
   finding, or name it in your report with the reason it stays. Ask the user when you doubt a finding.
@@ -131,17 +133,21 @@ pinned version. Name any job you could not run in your report, with the reason.
   what gets installed.
 - **Python is formatted by `ruff format`; YAML and Helm are edited by hand** and checked by `actionlint`
   and `helm template`.
-- **The release does not deploy.** A tag publishes the image; moving a stand is bumping
-  `NABU_ASR_VERSION` in `installer` and releasing the chart.
+- **The release rolls out like `nabu-web`.** A tag publishes the image and rolls it out to our stand
+  with `deploy-component.yml` of `nabu` (`deploy/versions.env` pins its tag and `CHART_VERSION`);
+  `AUTO_DEPLOY=false` turns the rollout off. The chart is still released with `installer`, and the
+  version PR there is opened by the same workflow.
 - **No secrets** in values, logs, images or the service environment: the model downloads need no key;
   anything else is a reason to stop and ask.
 
 ## Releases
 
 A tag `vX.Y.Z` runs `release.yml`: ruff and pytest, build, cosign sign, trivy, push
-`ghcr.io/greenongrey/nabu-asr:X.Y.Z`. The chart is released with `installer`; the image tag is bumped in
-`installer/config/versions.env` and the chart values in the same change. The model weights are not part
-of the image.
+`ghcr.io/greenongrey/nabu-asr:X.Y.Z`, then the rollout to the stand with `deploy-component.yml` of
+`nabu` and the PR of the version in `installer` (the GitHub App `VERSIONS_APP_ID`,
+`VERSIONS_APP_PRIVATE_KEY`; without it the PR is not opened and the rollout is unaffected). The chart
+is released with `installer`; `deploy/versions.env` pins `DEPLOY_WORKFLOW_REF` and `CHART_VERSION` and
+changes only through a PR (`deploy/sync-ref.sh`). The model weights are not part of the image.
 
 ## Commits and pull requests
 
