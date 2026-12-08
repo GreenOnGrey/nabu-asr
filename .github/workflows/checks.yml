@@ -32,6 +32,8 @@ jobs:
         run: |
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
+      - name: DEPLOY_WORKFLOW_REF matches release.yml
+        run: bash deploy/sync-ref.sh --check
 
   # The image of both engines, built as the release builds it: the extras install, ffmpeg is there and
   # the service starts without weights (tests/test.sh). The scan of the Dockerfile is here, not only at
