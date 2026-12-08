@@ -128,7 +128,7 @@ jobs:
     # The tag is pinned in deploy/versions.env and checked by deploy/sync-ref.sh --check (uses: takes
     # no expressions). CHART_VERSION is the stand's chart; the version PR of the rollout is opened by
     # the versions job of the called workflow.
-    uses: GreenOnGrey/nabu/.github/workflows/deploy-component.yml@v0.1.5
+    uses: GreenOnGrey/nabu/.github/workflows/deploy-component.yml@v0.1.6
     with:
       component: nabu-asr
       tag: ${{ needs.meta.outputs.tag }}
